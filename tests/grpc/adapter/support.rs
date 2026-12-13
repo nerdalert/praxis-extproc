@@ -17,8 +17,8 @@ pub(crate) use praxis_extproc::{
 };
 use praxis_filter::FilterFactory;
 pub(crate) use praxis_filter::{
-    BodyAccess, BodyMode as FilterBodyMode, FilterAction, FilterError, FilterRegistry, HttpFilter, HttpFilterContext,
-    SelectedUpstreamBodyOutcome,
+    BodyAccess, BodyMode as FilterBodyMode, BodyRequirement, FilterAction, FilterError, FilterRegistry, HttpFilter,
+    HttpFilterContext, SelectedUpstreamBodyOutcome,
 };
 use praxis_proto::envoy::service::ext_proc::v3::{ProtocolConfiguration, body_mutation};
 pub(crate) use praxis_proto::envoy::service::{
@@ -65,7 +65,7 @@ impl HttpFilter for WireSelectedBodyFilter {
     }
 
     fn selected_upstream_request_body_access(&self) -> BodyAccess {
-        BodyAccess::ReadWrite
+        BodyAccess::ReadWrite(BodyRequirement::Required)
     }
 
     fn request_body_mode(&self) -> FilterBodyMode {
@@ -596,11 +596,11 @@ impl HttpFilter for Probe {
     }
 
     fn request_body_access(&self) -> BodyAccess {
-        BodyAccess::ReadWrite
+        BodyAccess::ReadWrite(BodyRequirement::Required)
     }
 
     fn response_body_access(&self) -> BodyAccess {
-        BodyAccess::ReadWrite
+        BodyAccess::ReadWrite(BodyRequirement::Required)
     }
 
     fn request_body_mode(&self) -> FilterBodyMode {

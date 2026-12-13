@@ -1530,7 +1530,7 @@ filter_chains:
         }
 
         fn response_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         fn on_response_body(
@@ -1580,7 +1580,7 @@ filter_chains:
         }
 
         fn request_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         async fn on_request_body(
@@ -1593,7 +1593,7 @@ filter_chains:
         }
 
         fn response_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         fn on_response_body(
@@ -1885,7 +1885,7 @@ filter_chains:
         }
 
         fn response_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadOnly
+            praxis_filter::BodyAccess::ReadOnly(praxis_filter::BodyRequirement::Required)
         }
 
         fn response_body_mode(&self) -> praxis_filter::BodyMode {

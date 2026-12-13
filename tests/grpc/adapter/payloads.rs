@@ -177,7 +177,7 @@ impl HttpFilter for RecordingBody {
     }
 
     fn request_body_access(&self) -> BodyAccess {
-        BodyAccess::ReadWrite
+        BodyAccess::ReadWrite(BodyRequirement::Required)
     }
 
     fn request_body_mode(&self) -> FilterBodyMode {

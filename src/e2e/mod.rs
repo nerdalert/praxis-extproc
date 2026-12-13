@@ -10,11 +10,27 @@ pub mod body_oracle;
 pub mod header_oracle;
 pub mod sse_backend;
 
-use praxis_filter::{FilterError, FilterRegistry};
+use praxis_filter::{FilterError, FilterRegistry, HttpFilterContext};
 
 /// Env var assigning this Deployment's hop index in request-flow order. Shared
 /// by the e2e oracles so a single per-hop env var names all their headers.
 pub const HOP_INDEX_ENV: &str = "BODY_ORACLE_HOP_INDEX";
+
+/// Insert bounded per-request metadata used to correlate qualification evidence.
+///
+/// # Errors
+///
+/// Returns [`FilterError`] if the key or value exceeds Praxis metadata limits.
+pub(crate) fn insert_metadata(
+    ctx: &mut HttpFilterContext<'_>,
+    key: impl Into<String>,
+    value: impl Into<String>,
+) -> Result<(), FilterError> {
+    ctx.filter_metadata
+        .insert(key, value)
+        .map(|_| ())
+        .map_err(|error| FilterError::from(format!("e2e metadata insert rejected: {error}")))
+}
 
 /// Parse the hop index from [`HOP_INDEX_ENV`], when set.
 ///

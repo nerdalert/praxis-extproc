@@ -92,8 +92,12 @@ async fn run_request_pipeline_inner(
         state.deferred_request_header_mutation = None;
     }
 
-    if let Some(immediate) =
-        execute_request_filters_if_needed(pipeline, &mut ctx, &mut state.header_state.request_filters_executed).await?
+    if let Some(immediate) = Box::pin(execute_request_filters_if_needed(
+        pipeline,
+        &mut ctx,
+        &mut state.header_state.request_filters_executed,
+    ))
+    .await?
     {
         return Ok(vec![response::immediate(immediate)]);
     }
@@ -104,7 +108,8 @@ async fn run_request_pipeline_inner(
 
     let prior_len = state.request_body.len();
     let max_body_accumulation = state.max_body_accumulation;
-    if let Some(imm) = run_request_body_filters_at_eos(
+    // Keep the body-filter future off this request phase’s stack frame.
+    if let Some(imm) = Box::pin(run_request_body_filters_at_eos(
         phase,
         pipeline,
         &mut ctx,
@@ -113,7 +118,7 @@ async fn run_request_pipeline_inner(
             run_ordinary_body_filters,
             max_body_accumulation,
         },
-    )
+    ))
     .await?
     {
         return Ok(vec![response::immediate(imm)]);
@@ -1289,11 +1294,11 @@ mod tests {
         }
 
         fn request_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         fn response_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         async fn on_request(
@@ -1348,7 +1353,7 @@ mod tests {
         }
 
         fn response_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         async fn on_request(&self, _: &mut HttpFilterContext<'_>) -> Result<FilterAction, praxis_filter::FilterError> {
@@ -1394,7 +1399,7 @@ mod tests {
         }
 
         fn request_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         async fn on_request(&self, _: &mut HttpFilterContext<'_>) -> Result<FilterAction, praxis_filter::FilterError> {
@@ -1438,18 +1443,20 @@ mod tests {
             &self,
             ctx: &mut HttpFilterContext<'_>,
         ) -> Result<FilterAction, praxis_filter::FilterError> {
-            let provider = if ctx.get_metadata("selected.provider").is_some() {
+            let provider = if ctx.filter_metadata.get("selected.provider").is_some() {
                 "provider-called-twice"
             } else {
                 "provider-a"
             };
-            ctx.set_metadata("selected.provider", provider);
+            ctx.filter_metadata
+                .insert("selected.provider", provider)
+                .map_err(|error| praxis_filter::FilterError::from(error.to_string()))?;
             ctx.cluster = Some(Arc::from("provider-a"));
             Ok(FilterAction::Continue)
         }
 
         fn selected_upstream_request_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         fn request_body_mode(&self) -> praxis_filter::BodyMode {
@@ -1461,7 +1468,7 @@ mod tests {
             ctx: &mut HttpFilterContext<'_>,
             body: &mut Option<Bytes>,
         ) -> Result<praxis_filter::SelectedUpstreamBodyOutcome, praxis_filter::FilterError> {
-            let selected = ctx.get_metadata("selected.provider").unwrap_or("missing");
+            let selected = ctx.filter_metadata.get("selected.provider").unwrap_or("missing");
             let bytes = body.as_ref().map_or(&[][..], Bytes::as_ref);
             let rewritten = format!("{}|{selected}", String::from_utf8_lossy(bytes));
             *body = Some(Bytes::from(rewritten));
@@ -1497,7 +1504,7 @@ mod tests {
         }
 
         fn selected_upstream_request_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         fn request_body_mode(&self) -> praxis_filter::BodyMode {
@@ -1541,7 +1548,7 @@ mod tests {
         }
 
         fn selected_upstream_request_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         fn request_body_mode(&self) -> praxis_filter::BodyMode {
@@ -1583,7 +1590,7 @@ mod tests {
         }
 
         fn selected_upstream_request_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         async fn on_selected_upstream_request_body(
@@ -1615,7 +1622,7 @@ mod tests {
         }
 
         fn request_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadWrite
+            praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
         }
 
         async fn on_request(
@@ -2550,16 +2557,29 @@ mod tests {
         /// Stash typed state + a metadata breadcrumb on the request side.
         fn stash(ctx: &mut HttpFilterContext<'_>) {
             ctx.insert_filter_state(Probe(PROBE_VALUE));
-            ctx.set_metadata(Self::REQUEST_KEY, "seen");
+            assert!(
+                ctx.filter_metadata.insert(Self::REQUEST_KEY, "seen").is_ok(),
+                "test metadata fits Praxis limits"
+            );
         }
 
         /// Record what the response side observed of the carry, into metadata
         /// and, when response headers are present, as a header.
         fn observe(ctx: &mut HttpFilterContext<'_>) {
             let state = ctx.get_filter_state::<Probe>().map_or(0, |p| p.0);
-            let meta = u8::from(ctx.get_metadata(Self::REQUEST_KEY).is_some());
-            ctx.set_metadata(Self::OBSERVED_STATE_KEY, state.to_string());
-            ctx.set_metadata(Self::OBSERVED_META_KEY, meta.to_string());
+            let meta = u8::from(ctx.filter_metadata.get(Self::REQUEST_KEY).is_some());
+            assert!(
+                ctx.filter_metadata
+                    .insert(Self::OBSERVED_STATE_KEY, state.to_string())
+                    .is_ok(),
+                "test metadata fits Praxis limits"
+            );
+            assert!(
+                ctx.filter_metadata
+                    .insert(Self::OBSERVED_META_KEY, meta.to_string())
+                    .is_ok(),
+                "test metadata fits Praxis limits"
+            );
             if let Some(resp) = ctx.response_header.as_deref_mut() {
                 resp.headers
                     .insert(Self::OBSERVED_HEADER, state.to_string().parse().unwrap());
@@ -2582,11 +2602,11 @@ mod tests {
         }
 
         fn request_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadOnly
+            praxis_filter::BodyAccess::ReadOnly(praxis_filter::BodyRequirement::Required)
         }
 
         fn response_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadOnly
+            praxis_filter::BodyAccess::ReadOnly(praxis_filter::BodyRequirement::Required)
         }
 
         async fn on_request(
@@ -2644,18 +2664,12 @@ mod tests {
     fn assert_carry_observed(state: &StreamState) {
         let carried = state.carried_context.as_ref().unwrap();
         assert_eq!(
-            carried
-                .filter_metadata
-                .get(CarryProbe::OBSERVED_STATE_KEY)
-                .map(String::as_str),
+            carried.filter_metadata.get(CarryProbe::OBSERVED_STATE_KEY),
             Some(PROBE_VALUE.to_string().as_str()),
             "response side must observe request-side filter_state carried across the phase boundary"
         );
         assert_eq!(
-            carried
-                .filter_metadata
-                .get(CarryProbe::OBSERVED_META_KEY)
-                .map(String::as_str),
+            carried.filter_metadata.get(CarryProbe::OBSERVED_META_KEY),
             Some("1"),
             "response side must observe request-side filter_metadata carried across the phase boundary"
         );
@@ -2760,7 +2774,8 @@ mod tests {
             .as_mut()
             .unwrap()
             .filter_metadata
-            .insert("probe".to_owned(), "kept".to_owned());
+            .insert("probe".to_owned(), "kept".to_owned())
+            .unwrap();
 
         // response is None: the guard must return before hydrate drains carried state.
         run_response_header_filters_early(&pipeline, &mut state, MutationDelivery::DeferWithResponse)
@@ -2768,13 +2783,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            state
-                .carried_context
-                .as_ref()
-                .unwrap()
-                .filter_metadata
-                .get("probe")
-                .map(String::as_str),
+            state.carried_context.as_ref().unwrap().filter_metadata.get("probe"),
             Some("kept"),
             "response-None early return must not drain carried state"
         );
@@ -2793,7 +2802,8 @@ mod tests {
             .as_mut()
             .unwrap()
             .filter_metadata
-            .insert("probe".to_owned(), "kept".to_owned());
+            .insert("probe".to_owned(), "kept".to_owned())
+            .unwrap();
 
         let chunk = HttpBody {
             body: b"resp".to_vec(),
@@ -2806,13 +2816,7 @@ mod tests {
             "a response-body chunk without response headers must error"
         );
         assert_eq!(
-            state
-                .carried_context
-                .as_ref()
-                .unwrap()
-                .filter_metadata
-                .get("probe")
-                .map(String::as_str),
+            state.carried_context.as_ref().unwrap().filter_metadata.get("probe"),
             Some("kept"),
             "the early error must not drain carried state"
         );
@@ -2839,7 +2843,8 @@ mod tests {
         hydrated.executed_filter_indices = vec![true, false, true];
         hydrated
             .filter_metadata
-            .insert("carry.meta".to_owned(), "kept".to_owned());
+            .insert("carry.meta".to_owned(), "kept".to_owned())
+            .unwrap();
         hydrated.filter_state.insert(7, Box::new(Probe(PROBE_VALUE)));
         hydrated.response_body_mode = praxis_filter::BodyMode::StreamBuffer { max_bytes: Some(1234) };
         hydrated.request_body_bytes = 101;
@@ -2872,7 +2877,7 @@ mod tests {
         assert_eq!(cluster.as_deref(), Some("selected-cluster"));
         assert_eq!(branch_iterations.get("branch-a"), Some(&3));
         assert_eq!(executed_filter_indices, &vec![true, false, true]);
-        assert_eq!(filter_metadata.get("carry.meta").map(String::as_str), Some("kept"));
+        assert_eq!(filter_metadata.get("carry.meta"), Some("kept"));
         assert!(filter_state.contains_key(&7));
         assert_eq!(*request_body_bytes, 101);
         assert_eq!(*response_body_bytes, 202);
@@ -2888,7 +2893,7 @@ mod tests {
         ));
         assert_eq!(hydrated.branch_iterations.get("branch-a"), Some(&3));
         assert_eq!(hydrated.executed_filter_indices, vec![true, false, true]);
-        assert_eq!(hydrated.get_metadata("carry.meta"), Some("kept"));
+        assert_eq!(hydrated.filter_metadata.get("carry.meta"), Some("kept"));
         assert_eq!(hydrated.request_body_bytes, 101);
         assert_eq!(hydrated.response_body_bytes, 202);
         let restored = hydrated
@@ -2955,7 +2960,8 @@ mod tests {
         slot.as_mut()
             .unwrap()
             .filter_metadata
-            .insert("kept".to_owned(), "yes".to_owned());
+            .insert("kept".to_owned(), "yes".to_owned())
+            .unwrap();
 
         let result = hydrated.dehydrate(&mut slot);
         assert!(
@@ -2963,7 +2969,7 @@ mod tests {
             "dehydrate into an occupied slot must report an internal error"
         );
         assert_eq!(
-            slot.as_ref().unwrap().filter_metadata.get("kept").map(String::as_str),
+            slot.as_ref().unwrap().filter_metadata.get("kept"),
             Some("yes"),
             "a rejected dehydrate must not overwrite the parked context"
         );
@@ -2988,7 +2994,7 @@ mod tests {
         }
 
         fn request_body_access(&self) -> praxis_filter::BodyAccess {
-            praxis_filter::BodyAccess::ReadOnly
+            praxis_filter::BodyAccess::ReadOnly(praxis_filter::BodyRequirement::Required)
         }
 
         async fn on_request_body(

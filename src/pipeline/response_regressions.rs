@@ -30,7 +30,7 @@ impl praxis_filter::HttpFilter for HeaderPhases {
     }
 
     fn response_body_access(&self) -> praxis_filter::BodyAccess {
-        praxis_filter::BodyAccess::ReadWrite
+        praxis_filter::BodyAccess::ReadWrite(praxis_filter::BodyRequirement::Required)
     }
 
     fn response_body_mode(&self) -> praxis_filter::BodyMode {

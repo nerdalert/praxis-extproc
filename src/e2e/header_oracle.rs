@@ -24,7 +24,8 @@ use std::fmt;
 use async_trait::async_trait;
 use bytes::Bytes;
 use praxis_filter::{
-    BodyAccess, FilterAction, FilterError, HttpFilter, HttpFilterContext, PendingHeaderResult, parse_filter_config,
+    BodyAccess, BodyRequirement, FilterAction, FilterError, HttpFilter, HttpFilterContext, PendingHeaderResult,
+    parse_filter_config,
 };
 use serde::Deserialize;
 use tracing::debug;
@@ -114,15 +115,16 @@ impl HeaderOracleFilter {
     /// (mutable borrow). Called in `on_request` and again at request-body EOS so
     /// headers that body-parsing filters derive from the body (e.g. `json_body`
     /// -> `X-Gateway-Model-Name`) are captured once they exist.
-    fn snapshot(&self, ctx: &mut HttpFilterContext<'_>) {
+    fn snapshot(&self, ctx: &mut HttpFilterContext<'_>) -> Result<(), FilterError> {
         let states: Vec<(String, String)> = self
             .watch
             .iter()
             .map(|name| (name.clone(), forwarded_state(ctx, name).to_string()))
             .collect();
         for (name, state) in states {
-            ctx.set_metadata(format!("{META_PREFIX}{name}"), state);
+            super::insert_metadata(ctx, format!("{META_PREFIX}{name}"), state)?;
         }
+        Ok(())
     }
 }
 
@@ -167,13 +169,13 @@ impl HttpFilter for HeaderOracleFilter {
     fn request_body_access(&self) -> BodyAccess {
         // Needs the request-body phase so it can observe headers that
         // body-parsing filters (e.g. json_body) derive from the body at EOS.
-        BodyAccess::ReadOnly
+        BodyAccess::ReadOnly(BodyRequirement::Required)
     }
 
     async fn on_request(&self, ctx: &mut HttpFilterContext<'_>) -> Result<FilterAction, FilterError> {
         // Baseline snapshot so header-only requests (e.g. GET, no body EOS) are
         // captured. Refined at request-body EOS for body-derived headers.
-        self.snapshot(ctx);
+        self.snapshot(ctx)?;
         Ok(FilterAction::Continue)
     }
 
@@ -184,7 +186,7 @@ impl HttpFilter for HeaderOracleFilter {
         end_of_stream: bool,
     ) -> Result<FilterAction, FilterError> {
         if end_of_stream {
-            self.snapshot(ctx);
+            self.snapshot(ctx)?;
         }
         Ok(FilterAction::Continue)
     }
@@ -192,7 +194,8 @@ impl HttpFilter for HeaderOracleFilter {
     async fn on_response(&self, ctx: &mut HttpFilterContext<'_>) -> Result<FilterAction, FilterError> {
         for name in &self.watch {
             let value = ctx
-                .get_metadata(&format!("{META_PREFIX}{name}"))
+                .filter_metadata
+                .get(&format!("{META_PREFIX}{name}"))
                 .map_or_else(|| STATE_MISSING.to_owned(), str::to_owned);
             let response_name = self.response_name(name);
             if let Some(response) = ctx.response_header.as_mut() {
@@ -287,7 +290,7 @@ mod tests {
                 FilterAction::Continue
             ));
             assert_eq!(
-                ctx.get_metadata("e2e_header_oracle.x-test"),
+                ctx.filter_metadata.get("e2e_header_oracle.x-test"),
                 Some(format!("fwd:{last}").as_str())
             );
         }

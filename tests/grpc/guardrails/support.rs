@@ -453,7 +453,7 @@ impl HttpFilter for LateRejection {
     }
 
     fn response_body_access(&self) -> BodyAccess {
-        BodyAccess::ReadOnly
+        BodyAccess::ReadOnly(praxis_filter::BodyRequirement::Required)
     }
 
     fn response_body_mode(&self) -> praxis_filter::BodyMode {

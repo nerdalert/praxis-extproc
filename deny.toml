@@ -53,6 +53,10 @@ unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
     "https://github.com/praxis-proxy/ai",
+    # AI and ExtProc share the same Praxis package identity at the locked main revision.
+    "https://github.com/praxis-proxy/praxis",
+    # Praxis uses its maintained MCP client fork.
+    "https://github.com/praxis-proxy/mcp-rust-sdk",
     # praxis-ai's cert-auth Postgres store builds on the praxis-proxy sqlx fork.
     "https://github.com/praxis-proxy/sqlx",
 ]

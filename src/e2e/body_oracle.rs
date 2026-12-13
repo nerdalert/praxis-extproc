@@ -24,7 +24,8 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use openssl::hash::{Hasher, MessageDigest};
 use praxis_filter::{
-    BodyAccess, EmptyFilterConfig, FilterAction, FilterError, HttpFilter, HttpFilterContext, parse_filter_config,
+    BodyAccess, BodyRequirement, EmptyFilterConfig, FilterAction, FilterError, HttpFilter, HttpFilterContext,
+    parse_filter_config,
 };
 use tracing::debug;
 
@@ -131,7 +132,7 @@ fn lock_hasher(state: &BodyOracleState) -> Result<std::sync::MutexGuard<'_, Opti
 fn finalize_digest(ctx: &mut HttpFilterContext<'_>) -> Result<(), FilterError> {
     let Some(state) = ctx.get_filter_state::<BodyOracleState>() else {
         // Distinct from empty-body digest so qualification can detect lost filter state.
-        ctx.set_metadata(META_DIGEST, "state-missing".to_owned());
+        super::insert_metadata(ctx, META_DIGEST, "state-missing")?;
         return Ok(());
     };
     let mut guard = lock_hasher(state)?;
@@ -140,13 +141,13 @@ fn finalize_digest(ctx: &mut HttpFilterContext<'_>) -> Result<(), FilterError> {
     };
     let digest = hasher.finish()?.iter().map(|b| format!("{b:02x}")).collect::<String>();
     drop(guard);
-    ctx.set_metadata(META_DIGEST, digest);
+    super::insert_metadata(ctx, META_DIGEST, digest)?;
     Ok(())
 }
 
 /// Finalize an empty or pending hasher when no digest is stashed yet.
 fn ensure_digest(ctx: &mut HttpFilterContext<'_>) -> Result<(), FilterError> {
-    if ctx.get_metadata(META_DIGEST).is_some() {
+    if ctx.filter_metadata.get(META_DIGEST).is_some() {
         return Ok(());
     }
     match ctx.get_filter_state::<BodyOracleState>() {
@@ -156,7 +157,7 @@ fn ensure_digest(ctx: &mut HttpFilterContext<'_>) -> Result<(), FilterError> {
                 finalize_digest(ctx)?;
             }
         },
-        None => ctx.set_metadata(META_DIGEST, "state-missing".to_owned()),
+        None => super::insert_metadata(ctx, META_DIGEST, "state-missing")?,
     }
     Ok(())
 }
@@ -167,7 +168,7 @@ fn publish_digest_header(
     ctx: &mut HttpFilterContext<'_>,
 ) -> Result<FilterAction, FilterError> {
     ensure_digest(ctx)?;
-    let Some(digest) = ctx.get_metadata(META_DIGEST).map(str::to_owned) else {
+    let Some(digest) = ctx.filter_metadata.get(META_DIGEST).map(str::to_owned) else {
         return Ok(FilterAction::Continue);
     };
     let name = filter.header_name();
@@ -194,7 +195,7 @@ impl HttpFilter for BodyOracleFilter {
     }
 
     fn request_body_access(&self) -> BodyAccess {
-        BodyAccess::ReadOnly
+        BodyAccess::ReadOnly(BodyRequirement::Required)
     }
 
     async fn on_request(&self, ctx: &mut HttpFilterContext<'_>) -> Result<FilterAction, FilterError> {

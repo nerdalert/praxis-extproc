@@ -53,17 +53,17 @@ async-trait = "0.1.89"
 bytes = "1.11.1"
 clap = { version = "4.6.1", features = ["derive"] }
 http = "1.4.0"
-# praxis-ai at its v0.9.0 release, where the larger capabilities are opt-in
-# features; the [features] above choose which ones this server builds in.
-praxis-ai-apis = { git = "https://github.com/praxis-proxy/ai.git", tag = "v0.9.0", default-features = false, optional = true }
-praxis-ai-filters = { git = "https://github.com/praxis-proxy/ai.git", tag = "v0.9.0", default-features = false }
-# The praxis version must match praxis-ai's pin so the PipelineExtension
-# types unify (praxis-ai pins the same 0.7 from crates.io). No default
-# features: praxis-filter's default turns on the policy engine, whose
-# plugins carry pure-Rust cryptography; the policy-engine feature above
-# opts back in.
-praxis-core = { version = "0.7.4", package = "praxis-proxy-core" }
-praxis-filter = { version = "0.7.4", package = "praxis-proxy-filter", default-features = false }
+# Use the published Praxis AI release that removed api_translation_enabled.
+# AI crates are not published to crates.io; v0.14.0 is currently a GitHub
+# prerelease.
+praxis-ai-apis = { git = "https://github.com/praxis-proxy/ai.git", tag = "v0.14.0", default-features = false, optional = true }
+praxis-ai-filters = { git = "https://github.com/praxis-proxy/ai.git", tag = "v0.14.0", default-features = false }
+# Match the Praxis Git source selector used by praxis-ai. Matching only the
+# version from crates.io creates distinct Core and PipelineExtension types.
+# No default features: praxis-filter's default turns on the policy engine,
+# whose plugins carry pure-Rust cryptography; policy-engine opts back in.
+praxis-core = { git = "https://github.com/praxis-proxy/praxis", branch = "main", package = "praxis-proxy-core" }
+praxis-filter = { git = "https://github.com/praxis-proxy/praxis", branch = "main", package = "praxis-proxy-filter", default-features = false }
 praxis-proto = { path = "proto", package = "praxis-proxy-proto" }
 hyper = { version = "1.9.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.20", features = ["tokio"] }
@@ -83,13 +83,12 @@ openssl = "0.10.81"
 # never with `vendored`), whose provider module src/fips.rs delegates to;
 # rustls itself arrives transitively with its default features (aws-lc-rs)
 # kept off by every praxis crate.
-praxis-tls = { version = "0.7.3", package = "praxis-proxy-tls" }
+praxis-tls = { git = "https://github.com/praxis-proxy/praxis", branch = "main", package = "praxis-proxy-tls" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_yaml = { package = "yaml_serde", version = "0.10.4" }
 thiserror = "2.0.18"
-# Pin below 1.54: quixotic-plecostomus (praxis-core subrequests) uses
-# BufStream::with_capacity(0, 0) until set_buffer; tokio 1.54 asserts capacity > 0.
-tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+# Match the Tokio minor required by the Praxis 0.8 Git source.
+tokio = { version = "~1.54.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-openssl = "0.6.5"
 tokio-stream = { version = "0.1.17", features = ["net"] }
 tonic = { version = "0.14.6", features = ["transport"] }
@@ -110,7 +109,7 @@ reqwest = { version = "0.12.28", default-features = false, features = ["native-t
 rstest = { version = "0.29.0", default-features = false }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
-tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread", "test-util"] }
+tokio = { version = "~1.54.1", features = ["macros", "rt-multi-thread", "test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 # The server package is the workspace root; proto carries the generated
